@@ -4,6 +4,7 @@ import {
   TrendingUp,
   Receipt,
   Target,
+  FileText,
   LineChart,
   ArrowRightLeft
 } from "lucide-react";
@@ -44,6 +45,11 @@ const menuItems = [
     title: "Goals",
     url: "/goals",
     icon: Target,
+  },
+  {
+    title: "Transactions",
+    url: "/transactions",
+    icon: FileText,
   },
   {
     title: "Forecast",

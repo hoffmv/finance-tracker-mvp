@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, real, integer, date as pgDate } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, real, integer, date as pgDate, numeric, timestamp } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -102,3 +102,46 @@ export const insertGoalSchema = createInsertSchema(goals, {
 
 export type InsertGoal = z.infer<typeof insertGoalSchema>;
 export type Goal = typeof goals.$inferSelect;
+
+// Transaction Types
+export const transactionTypes = ["income", "expense", "transfer", "adjustment"] as const;
+export type TransactionType = typeof transactionTypes[number];
+
+// Transaction Status
+export const transactionStatuses = ["pending", "posted", "reconciled"] as const;
+export type TransactionStatus = typeof transactionStatuses[number];
+
+// Transactions Table
+export const transactions = pgTable("transactions", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  accountId: integer("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  date: pgDate("date").notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  description: text("description").notNull(),
+  category: text("category"),
+  type: text("type").notNull(), // TransactionType
+  status: text("status").notNull().default("posted"), // TransactionStatus
+  notes: text("notes"),
+  externalId: text("external_id"), // For Plaid/bank sync
+  source: text("source").default("manual"), // manual, plaid, etc.
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const insertTransactionSchema = createInsertSchema(transactions, {
+  accountId: z.number().int().positive(),
+  date: z.string().refine((val) => !isNaN(Date.parse(val)), "Invalid date"),
+  amount: z.string().refine((val) => {
+    const num = parseFloat(val);
+    return !isNaN(num) && num !== 0;
+  }, "Amount must be a non-zero number"),
+  description: z.string().min(1, "Description is required"),
+  category: z.string().optional().nullable(),
+  type: z.enum(transactionTypes),
+  status: z.enum(transactionStatuses).optional(),
+  notes: z.string().optional().nullable(),
+  externalId: z.string().optional().nullable(),
+  source: z.string().optional().nullable(),
+}).omit({ id: true, createdAt: true });
+
+export type InsertTransaction = z.infer<typeof insertTransactionSchema>;
+export type Transaction = typeof transactions.$inferSelect;

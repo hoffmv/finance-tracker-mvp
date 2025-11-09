@@ -7,10 +7,13 @@ import {
   type InsertBill,
   type Goal,
   type InsertGoal,
+  type Transaction,
+  type InsertTransaction,
   accounts,
   incomeRules,
   bills,
-  goals
+  goals,
+  transactions
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/neon-serverless";
 import { Pool, neonConfig } from "@neondatabase/serverless";
@@ -47,6 +50,13 @@ export interface IStorage {
   createGoal(goal: InsertGoal): Promise<Goal>;
   updateGoal(id: number, goal: Partial<InsertGoal>): Promise<Goal | undefined>;
   deleteGoal(id: number): Promise<boolean>;
+
+  // Transactions
+  getTransactions(accountId?: number): Promise<Transaction[]>;
+  getTransaction(id: number): Promise<Transaction | undefined>;
+  createTransaction(transaction: InsertTransaction): Promise<Transaction>;
+  updateTransaction(id: number, transaction: Partial<InsertTransaction>): Promise<Transaction | undefined>;
+  deleteTransaction(id: number): Promise<boolean>;
 }
 
 export class PostgresStorage implements IStorage {
@@ -170,6 +180,38 @@ export class PostgresStorage implements IStorage {
 
   async deleteGoal(id: number): Promise<boolean> {
     const result = await this.db.delete(goals).where(eq(goals.id, id)).returning();
+    return result.length > 0;
+  }
+
+  // Transactions
+  async getTransactions(accountId?: number): Promise<Transaction[]> {
+    if (accountId) {
+      return await this.db.select().from(transactions).where(eq(transactions.accountId, accountId));
+    }
+    return await this.db.select().from(transactions);
+  }
+
+  async getTransaction(id: number): Promise<Transaction | undefined> {
+    const result = await this.db.select().from(transactions).where(eq(transactions.id, id));
+    return result[0];
+  }
+
+  async createTransaction(insertTransaction: InsertTransaction): Promise<Transaction> {
+    const result = await this.db.insert(transactions).values(insertTransaction).returning();
+    return result[0];
+  }
+
+  async updateTransaction(id: number, updates: Partial<InsertTransaction>): Promise<Transaction | undefined> {
+    const result = await this.db
+      .update(transactions)
+      .set(updates)
+      .where(eq(transactions.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async deleteTransaction(id: number): Promise<boolean> {
+    const result = await this.db.delete(transactions).where(eq(transactions.id, id)).returning();
     return result.length > 0;
   }
 }

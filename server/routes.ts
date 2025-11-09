@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { simulateForecast, transferRecommendations } from "./forecast";
-import { insertAccountSchema, insertIncomeRuleSchema, insertBillSchema, insertGoalSchema } from "@shared/schema";
+import { insertAccountSchema, insertIncomeRuleSchema, insertBillSchema, insertGoalSchema, insertTransactionSchema } from "@shared/schema";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Health check
@@ -209,6 +209,54 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to delete goal" });
+    }
+  });
+
+  // ===== Transactions =====
+  app.get("/api/transactions", async (req, res) => {
+    try {
+      const accountId = req.query.accountId ? parseInt(req.query.accountId as string) : undefined;
+      const transactions = await storage.getTransactions(accountId);
+      res.json(transactions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch transactions" });
+    }
+  });
+
+  app.post("/api/transactions", async (req, res) => {
+    try {
+      const validated = insertTransactionSchema.parse(req.body);
+      const transaction = await storage.createTransaction(validated);
+      res.status(201).json(transaction);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Invalid transaction data" });
+    }
+  });
+
+  app.patch("/api/transactions/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const validated = insertTransactionSchema.partial().parse(req.body);
+      const transaction = await storage.updateTransaction(id, validated);
+      if (!transaction) {
+        return res.status(404).json({ error: "Transaction not found" });
+      }
+      res.json(transaction);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "Invalid transaction data" });
+    }
+  });
+
+  app.delete("/api/transactions/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const deleted = await storage.deleteTransaction(id);
+      if (!deleted) {
+        return res.status(404).json({ error: "Transaction not found" });
+      }
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete transaction" });
     }
   });
 
