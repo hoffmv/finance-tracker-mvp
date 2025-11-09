@@ -277,9 +277,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "Valid accountId is required" });
       }
 
-      const format = req.body.format as ImportFormat;
-      if (!format || !importFormats.includes(format)) {
-        return res.status(400).json({ error: "Valid format (csv, ofx, pdf) is required" });
+      const fileExtension = req.file.originalname.split('.').pop()?.toLowerCase();
+      let format: ImportFormat;
+      
+      if (fileExtension === 'csv') {
+        format = 'csv';
+      } else if (fileExtension === 'ofx') {
+        format = 'ofx';
+      } else if (fileExtension === 'pdf') {
+        format = 'pdf';
+      } else {
+        return res.status(400).json({ error: "Unsupported file type. Please upload CSV, OFX, or PDF file." });
       }
 
       let mapping: Record<string, string> | undefined;
@@ -291,13 +299,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
+      console.log(`[IMPORT] Parsing file: ${req.file.originalname}, format: ${format}, size: ${req.file.buffer.length} bytes`);
       const parseResult = await parseFile(req.file.buffer, format, mapping);
+      console.log(`[IMPORT] Parse result: success=${parseResult.success}, transactions=${parseResult.transactions?.length || 0}`);
 
       if (!parseResult.success) {
+        console.error(`[IMPORT] Parse error: ${parseResult.error}`);
         return res.status(400).json({ 
           error: parseResult.error || "Failed to parse file",
           success: false
         });
+      }
+
+      if (parseResult.transactions.length === 0) {
+        console.warn(`[IMPORT] Warning: Parser returned 0 transactions`);
       }
 
       const transactionsWithAccount = parseResult.transactions.map(txn => {
@@ -409,7 +424,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             status: "posted" as const,
             notes: null,
             externalId: null,
-            source: "imported" as const,
+            source: "import" as const,
             checksum: txn.checksum,
             importSessionId: session.id,
           };

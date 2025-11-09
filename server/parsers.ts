@@ -55,7 +55,7 @@ export async function parseCSV(
     const parseResult = Papa.parse(text, {
       header: true,
       skipEmptyLines: true,
-      transformHeader: (header) => header.trim(),
+      transformHeader: (header) => header.trim().toLowerCase(),
     });
 
     if (parseResult.errors.length > 0) {
