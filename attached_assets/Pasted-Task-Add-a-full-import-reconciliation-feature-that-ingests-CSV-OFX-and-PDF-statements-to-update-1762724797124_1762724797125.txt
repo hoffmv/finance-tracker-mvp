@@ -1,0 +1,65 @@
+Task: Add a full import + reconciliation feature that ingests CSV, OFX, and PDF statements to update transactions and keep balances accurate.
+
+Backend
+
+Endpoints:
+
+POST /api/import/preview (multipart form-data) → returns parsed rows and auto-detected format (csv/ofx/pdf) with a column-mapping guess.
+
+POST /api/import/commit → accepts { format, mapping, accountId, rows } and upserts transactions.
+
+Parsers (Node/TS):
+
+CSV: Papa Parse (robust to headers/quotes).
+
+OFX: ofx-parse or equivalent.
+
+PDF: use pdf-parse to extract text → regex-based line parser (simple MVP). Support common layouts (USAA/NFCU/AMEX); if not recognized, fall back to manual mapping.
+
+Column mapping:
+
+Standard canonical fields: date, amount, type, description, externalId?.
+
+Normalize credit/debit signs so debits are negative. Allow “Credit/Charge” mapping when files deliver separate columns.
+
+Idempotency / de-dup:
+
+Compute a stable checksum for each imported row: sha256(accountId|date|normalizedAmount|normalizedDescription|externalId?).
+
+If checksum already exists in transactions, skip (or mark as duplicate).
+
+Status:
+
+New imported rows default to posted. Allow manual change later.
+
+Reconciliation:
+
+Provide a service that returns unmatched ledger entries and imported-only variances.
+
+Return summary: { inserted, skippedDuplicates, unmatchedImports, unmatchedLedger }.
+
+Frontend
+
+New page: Imports (sidebar).
+
+Step 1: Upload file → preview parsed table → select Account.
+
+Step 2: Mapping UI (dropdowns to map columns) with auto-detected defaults; show live preview.
+
+Step 3: Commit → show summary (inserted/skipped/unmatched).
+
+UX:
+
+Allow downloading a CSV of unmatched rows for auditing.
+
+Persist last-used mapping per institution (by detecting institution from file, if possible).
+
+Acceptance
+
+I can upload a USAA/NFCU/AMEX CSV and see a correct preview and totals.
+
+Commit imports insert new transactions and do not duplicate existing ones.
+
+Accounts/Forecast reflect new transactions via computedBalance.
+
+Unmatched report is generated and downloadable.
