@@ -30,7 +30,7 @@ export default function Forecast() {
     queryKey: ['/api/forecast', days],
     queryFn: async () => {
       const result = await apiRequest('POST', '/api/forecast', { days });
-      return result as ForecastData;
+      return await result.json();
     },
   });
 

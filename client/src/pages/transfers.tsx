@@ -31,7 +31,7 @@ export default function Transfers() {
     queryKey: ['/api/transfer-recommendations', days],
     queryFn: async () => {
       const result = await apiRequest('POST', '/api/transfer-recommendations', { days });
-      return result as TransferResponse;
+      return await result.json();
     },
   });
 
