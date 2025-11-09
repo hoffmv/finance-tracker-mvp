@@ -16,6 +16,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const accounts = await storage.getAccounts();
       res.json(accounts);
     } catch (error) {
+      console.error("Error fetching accounts:", error);
       res.status(500).json({ error: "Failed to fetch accounts" });
     }
   });

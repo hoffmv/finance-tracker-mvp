@@ -6,8 +6,18 @@ import {
   type Bill,
   type InsertBill,
   type Goal,
-  type InsertGoal
+  type InsertGoal,
+  accounts,
+  incomeRules,
+  bills,
+  goals
 } from "@shared/schema";
+import { drizzle } from "drizzle-orm/neon-serverless";
+import { Pool, neonConfig } from "@neondatabase/serverless";
+import { eq } from "drizzle-orm";
+import ws from "ws";
+
+neonConfig.webSocketConstructor = ws;
 
 export interface IStorage {
   // Accounts
@@ -39,154 +49,129 @@ export interface IStorage {
   deleteGoal(id: number): Promise<boolean>;
 }
 
-export class MemStorage implements IStorage {
-  private accounts: Map<number, Account>;
-  private incomeRules: Map<number, IncomeRule>;
-  private bills: Map<number, Bill>;
-  private goals: Map<number, Goal>;
-  private accountIdCounter: number;
-  private incomeRuleIdCounter: number;
-  private billIdCounter: number;
-  private goalIdCounter: number;
+export class PostgresStorage implements IStorage {
+  private db;
 
   constructor() {
-    this.accounts = new Map();
-    this.incomeRules = new Map();
-    this.bills = new Map();
-    this.goals = new Map();
-    this.accountIdCounter = 1;
-    this.incomeRuleIdCounter = 1;
-    this.billIdCounter = 1;
-    this.goalIdCounter = 1;
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    this.db = drizzle(pool);
   }
 
   // Accounts
   async getAccounts(): Promise<Account[]> {
-    return Array.from(this.accounts.values());
+    return await this.db.select().from(accounts);
   }
 
   async getAccount(id: number): Promise<Account | undefined> {
-    return this.accounts.get(id);
+    const result = await this.db.select().from(accounts).where(eq(accounts.id, id));
+    return result[0];
   }
 
   async createAccount(insertAccount: InsertAccount): Promise<Account> {
-    const id = this.accountIdCounter++;
-    const account: Account = {
-      id,
-      ...insertAccount,
-      balance: insertAccount.balance ?? 0,
-      interestRateApr: insertAccount.interestRateApr ?? 0,
-      availableDelayDays: insertAccount.availableDelayDays ?? 0,
-    };
-    this.accounts.set(id, account);
-    return account;
+    const result = await this.db.insert(accounts).values(insertAccount).returning();
+    return result[0];
   }
 
   async updateAccount(id: number, updates: Partial<InsertAccount>): Promise<Account | undefined> {
-    const existing = this.accounts.get(id);
-    if (!existing) return undefined;
-    const updated = { ...existing, ...updates };
-    this.accounts.set(id, updated);
-    return updated;
+    const result = await this.db
+      .update(accounts)
+      .set(updates)
+      .where(eq(accounts.id, id))
+      .returning();
+    return result[0];
   }
 
   async deleteAccount(id: number): Promise<boolean> {
-    return this.accounts.delete(id);
+    const result = await this.db.delete(accounts).where(eq(accounts.id, id)).returning();
+    return result.length > 0;
   }
 
   // Income Rules
   async getIncomeRules(): Promise<IncomeRule[]> {
-    return Array.from(this.incomeRules.values());
+    return await this.db.select().from(incomeRules);
   }
 
   async getIncomeRule(id: number): Promise<IncomeRule | undefined> {
-    return this.incomeRules.get(id);
+    const result = await this.db.select().from(incomeRules).where(eq(incomeRules.id, id));
+    return result[0];
   }
 
   async createIncomeRule(insertRule: InsertIncomeRule): Promise<IncomeRule> {
-    const id = this.incomeRuleIdCounter++;
-    const rule: IncomeRule = { id, ...insertRule };
-    this.incomeRules.set(id, rule);
-    return rule;
+    const result = await this.db.insert(incomeRules).values(insertRule).returning();
+    return result[0];
   }
 
   async updateIncomeRule(id: number, updates: Partial<InsertIncomeRule>): Promise<IncomeRule | undefined> {
-    const existing = this.incomeRules.get(id);
-    if (!existing) return undefined;
-    const updated = { ...existing, ...updates };
-    this.incomeRules.set(id, updated);
-    return updated;
+    const result = await this.db
+      .update(incomeRules)
+      .set(updates)
+      .where(eq(incomeRules.id, id))
+      .returning();
+    return result[0];
   }
 
   async deleteIncomeRule(id: number): Promise<boolean> {
-    return this.incomeRules.delete(id);
+    const result = await this.db.delete(incomeRules).where(eq(incomeRules.id, id)).returning();
+    return result.length > 0;
   }
 
   // Bills
   async getBills(): Promise<Bill[]> {
-    return Array.from(this.bills.values());
+    return await this.db.select().from(bills);
   }
 
   async getBill(id: number): Promise<Bill | undefined> {
-    return this.bills.get(id);
+    const result = await this.db.select().from(bills).where(eq(bills.id, id));
+    return result[0];
   }
 
   async createBill(insertBill: InsertBill): Promise<Bill> {
-    const id = this.billIdCounter++;
-    const bill: Bill = {
-      id,
-      ...insertBill,
-      apr: insertBill.apr ?? 0,
-    };
-    this.bills.set(id, bill);
-    return bill;
+    const result = await this.db.insert(bills).values(insertBill).returning();
+    return result[0];
   }
 
   async updateBill(id: number, updates: Partial<InsertBill>): Promise<Bill | undefined> {
-    const existing = this.bills.get(id);
-    if (!existing) return undefined;
-    const updated = { ...existing, ...updates };
-    this.bills.set(id, updated);
-    return updated;
+    const result = await this.db
+      .update(bills)
+      .set(updates)
+      .where(eq(bills.id, id))
+      .returning();
+    return result[0];
   }
 
   async deleteBill(id: number): Promise<boolean> {
-    return this.bills.delete(id);
+    const result = await this.db.delete(bills).where(eq(bills.id, id)).returning();
+    return result.length > 0;
   }
 
   // Goals
   async getGoals(): Promise<Goal[]> {
-    return Array.from(this.goals.values());
+    return await this.db.select().from(goals);
   }
 
   async getGoal(id: number): Promise<Goal | undefined> {
-    return this.goals.get(id);
+    const result = await this.db.select().from(goals).where(eq(goals.id, id));
+    return result[0];
   }
 
   async createGoal(insertGoal: InsertGoal): Promise<Goal> {
-    const id = this.goalIdCounter++;
-    const goal: Goal = {
-      id,
-      ...insertGoal,
-      priority: insertGoal.priority ?? 999,
-      currentAmount: insertGoal.currentAmount ?? 0,
-      targetDate: insertGoal.targetDate,
-    };
-    this.goals.set(id, goal);
-    return goal;
+    const result = await this.db.insert(goals).values(insertGoal).returning();
+    return result[0];
   }
 
   async updateGoal(id: number, updates: Partial<InsertGoal>): Promise<Goal | undefined> {
-    const existing = this.goals.get(id);
-    if (!existing) return undefined;
-    const updated = { ...existing, ...updates };
-    this.goals.set(id, updated);
-    return updated;
+    const result = await this.db
+      .update(goals)
+      .set(updates)
+      .where(eq(goals.id, id))
+      .returning();
+    return result[0];
   }
 
   async deleteGoal(id: number): Promise<boolean> {
-    return this.goals.delete(id);
+    const result = await this.db.delete(goals).where(eq(goals.id, id)).returning();
+    return result.length > 0;
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new PostgresStorage();

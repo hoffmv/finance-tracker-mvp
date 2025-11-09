@@ -32,9 +32,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { type Account, type Goal, type InsertGoal, insertGoalSchema } from "@shared/schema";
+import {
+  type Account,
+  type Goal,
+  type InsertGoal,
+  insertGoalSchema,
+} from "@shared/schema";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Target, Plus, Calendar, TrendingUp } from "lucide-react";
+import { Target, Plus, Calendar } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 export default function Goals() {
@@ -42,11 +47,11 @@ export default function Goals() {
   const { toast } = useToast();
 
   const { data: goals, isLoading: goalsLoading } = useQuery<Goal[]>({
-    queryKey: ['/api/goals'],
+    queryKey: ["/api/goals"],
   });
 
   const { data: accounts } = useQuery<Account[]>({
-    queryKey: ['/api/accounts'],
+    queryKey: ["/api/accounts"],
   });
 
   const form = useForm<InsertGoal>({
@@ -62,9 +67,9 @@ export default function Goals() {
   });
 
   const createMutation = useMutation({
-    mutationFn: (data: InsertGoal) => apiRequest('POST', '/api/goals', data),
+    mutationFn: (data: InsertGoal) => apiRequest("POST", "/api/goals", data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/goals'] });
+      queryClient.invalidateQueries({ queryKey: ["/api/goals"] });
       toast({
         title: "Goal created",
         description: "Your financial goal has been added successfully.",
@@ -76,6 +81,23 @@ export default function Goals() {
       toast({
         title: "Error",
         description: error.message || "Failed to create goal.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // NEW: priority patch mutation
+  const patchPriority = useMutation({
+    mutationFn: ({ id, priority }: { id: number; priority: number }) =>
+      apiRequest("PATCH", `/api/goals/${id}`, { priority }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/goals"] });
+      toast({ title: "Priority updated", description: "Goal priority saved." });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to update goal priority.",
         variant: "destructive",
       });
     },
@@ -99,10 +121,10 @@ export default function Goals() {
   }
 
   const getAccountName = (accountId: number) => {
-    return accounts?.find(a => a.id === accountId)?.name || `Account #${accountId}`;
+    return accounts?.find((a) => a.id === accountId)?.name || `Account #${accountId}`;
   };
 
-  const sortedGoals = goals?.sort((a, b) => a.priority - b.priority) || [];
+  const sortedGoals = goals?.slice().sort((a, b) => a.priority - b.priority) || [];
 
   return (
     <div className="space-y-6">
@@ -136,7 +158,11 @@ export default function Goals() {
                     <FormItem>
                       <FormLabel>Goal Name</FormLabel>
                       <FormControl>
-                        <Input placeholder="Emergency Fund" data-testid="input-goal-name" {...field} />
+                        <Input
+                          placeholder="Emergency Fund"
+                          data-testid="input-goal-name"
+                          {...field}
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -184,7 +210,10 @@ export default function Goals() {
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Funding Account</FormLabel>
-                      <Select onValueChange={(val) => field.onChange(parseInt(val))} value={field.value?.toString()}>
+                      <Select
+                        onValueChange={(val) => field.onChange(parseInt(val))}
+                        value={field.value?.toString()}
+                      >
                         <FormControl>
                           <SelectTrigger data-testid="select-funding-account">
                             <SelectValue placeholder="Select account" />
@@ -282,7 +311,9 @@ export default function Goals() {
           {sortedGoals.map((goal) => {
             const progress = (goal.currentAmount / goal.targetAmount) * 100;
             const remaining = goal.targetAmount - goal.currentAmount;
-            const daysUntil = Math.ceil((new Date(goal.targetDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+            const daysUntil = Math.ceil(
+              (new Date(goal.targetDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
+            );
 
             return (
               <Card key={goal.id} className="hover-elevate" data-testid={`goal-card-${goal.id}`}>
@@ -294,33 +325,54 @@ export default function Goals() {
                         {getAccountName(goal.fundingAccountId)}
                       </div>
                     </div>
-                    <Badge variant="secondary">
-                      Priority {goal.priority}
-                    </Badge>
+
+                    {/* Editable priority */}
+                    <div className="flex items-center gap-2">
+                      <Badge variant="secondary" className="hidden sm:inline">
+                        Priority
+                      </Badge>
+                      <Input
+                        type="number"
+                        defaultValue={goal.priority}
+                        className="w-20 h-8"
+                        data-testid={`input-goal-priority-${goal.id}`}
+                        onBlur={(e) => {
+                          const raw = e.currentTarget.value.trim();
+                          const val = Number.isFinite(parseInt(raw, 10)) ? parseInt(raw, 10) : 999;
+                          if (val !== goal.priority) {
+                            patchPriority.mutate({ id: goal.id, priority: val });
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+                        }}
+                      />
+                    </div>
                   </div>
                 </CardHeader>
+
                 <CardContent className="space-y-4">
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-sm font-medium">{Math.round(progress)}% Complete</span>
                       <span className="text-sm text-muted-foreground">
-                        ${remaining.toLocaleString('en-US', { minimumFractionDigits: 2 })} remaining
+                        ${remaining.toLocaleString("en-US", { minimumFractionDigits: 2 })} remaining
                       </span>
                     </div>
                     <Progress value={progress} className="h-2" />
                   </div>
-                  
+
                   <div className="grid grid-cols-2 gap-4 pt-2">
                     <div>
                       <div className="text-xs text-muted-foreground mb-1">Current</div>
                       <div className="font-mono font-semibold text-chart-2">
-                        ${goal.currentAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        ${goal.currentAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                       </div>
                     </div>
                     <div>
                       <div className="text-xs text-muted-foreground mb-1">Target</div>
                       <div className="font-mono font-semibold">
-                        ${goal.targetAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        ${goal.targetAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                       </div>
                     </div>
                   </div>
@@ -328,7 +380,7 @@ export default function Goals() {
                   <div className="flex items-center gap-2 text-sm pt-2 border-t">
                     <Calendar className="w-4 h-4 text-muted-foreground" />
                     <span className="text-muted-foreground">
-                      {daysUntil > 0 ? `${daysUntil} days until target` : 'Target date passed'}
+                      {daysUntil > 0 ? `${daysUntil} days until target` : "Target date passed"}
                     </span>
                     <span className="text-xs text-muted-foreground ml-auto">
                       {new Date(goal.targetDate).toLocaleDateString()}
