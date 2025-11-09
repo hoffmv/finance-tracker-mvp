@@ -43,6 +43,8 @@ A comprehensive personal finance management application that helps you track acc
 
 ## Quick Start
 
+> **📘 Windows Users:** See the detailed [Windows Setup Guide](docs/local-setup-windows.md) for step-by-step instructions including Node.js installation, database setup, troubleshooting, and more.
+
 ### Prerequisites
 
 - Node.js 18+ 
