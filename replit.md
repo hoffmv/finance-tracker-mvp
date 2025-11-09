@@ -70,6 +70,7 @@ Preferred communication style: Simple, everyday language.
 - **Income Rules**: Recurring income patterns tied to specific accounts with flexible frequency definitions
 - **Bills**: Recurring expenses with due dates and frequency patterns
 - **Goals**: Savings targets with progress tracking
+- **Transactions**: Financial transaction ledger with precise numeric amounts, types (income, expense, transfer, adjustment), statuses (pending, posted, reconciled), and support for bank sync integration
 
 **Schema Validation:**
 - Drizzle-Zod integration for generating runtime validation from database schema
@@ -90,6 +91,7 @@ Preferred communication style: Simple, everyday language.
 - Income: Income rule configuration
 - Bills: Bill tracking and management
 - Goals: Financial goal setting and tracking
+- Transactions: Transaction history with create, view, and delete capabilities
 - Forecast: Visual cash flow projections
 - Transfers: Smart transfer recommendations
 
