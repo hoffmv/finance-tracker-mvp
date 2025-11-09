@@ -11,6 +11,7 @@ import Income from "@/pages/income";
 import Bills from "@/pages/bills";
 import Goals from "@/pages/goals";
 import Transactions from "@/pages/transactions";
+import Imports from "@/pages/imports";
 import Forecast from "@/pages/forecast";
 import Transfers from "@/pages/transfers";
 import NotFound from "@/pages/not-found";
@@ -24,6 +25,7 @@ function Router() {
       <Route path="/bills" component={Bills} />
       <Route path="/goals" component={Goals} />
       <Route path="/transactions" component={Transactions} />
+      <Route path="/imports" component={Imports} />
       <Route path="/forecast" component={Forecast} />
       <Route path="/transfers" component={Transfers} />
       <Route component={NotFound} />

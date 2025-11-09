@@ -5,6 +5,7 @@ import {
   Receipt,
   Target,
   FileText,
+  Upload,
   LineChart,
   ArrowRightLeft
 } from "lucide-react";
@@ -50,6 +51,11 @@ const menuItems = [
     title: "Transactions",
     url: "/transactions",
     icon: FileText,
+  },
+  {
+    title: "Imports",
+    url: "/imports",
+    icon: Upload,
   },
   {
     title: "Forecast",
