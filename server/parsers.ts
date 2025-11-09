@@ -1,5 +1,5 @@
 import Papa from "papaparse";
-import { Ofx } from "ofx-data-extractor";
+import * as OfxExtractor from "ofx-data-extractor";
 import { PDFParse } from "pdf-parse";
 import crypto from "crypto";
 import { ImportFormat } from "@shared/schema";
@@ -118,6 +118,7 @@ export async function parseCSV(
 
 export async function parseOFXFile(buffer: Buffer): Promise<ParseResult> {
   try {
+    const Ofx = (OfxExtractor as any).Ofx || (OfxExtractor as any).default;
     const ofx = await Ofx.fromBuffer(buffer);
     const bankTransfers = ofx.getBankTransferList();
     const creditCardTransfers = ofx.getCreditCardTransferList();

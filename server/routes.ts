@@ -5,6 +5,7 @@ import { storage } from "./storage";
 import { simulateForecast, transferRecommendations } from "./forecast";
 import { parseFile, generateChecksum } from "./parsers";
 import { insertAccountSchema, insertIncomeRuleSchema, insertBillSchema, insertGoalSchema, insertTransactionSchema, importFormats, type ImportFormat } from "@shared/schema";
+import { z } from "zod";
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -329,6 +330,139 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error("Import preview error:", error);
       res.status(500).json({ 
         error: error.message || "Failed to preview import",
+        success: false
+      });
+    }
+  });
+
+  // ===== Import Commit =====
+  app.post("/api/import/commit", async (req, res) => {
+    try {
+      const commitSchema = z.object({
+        accountId: z.number().int().positive(),
+        fileName: z.string().min(1),
+        format: z.enum(importFormats),
+        sourceInstitution: z.string().optional().nullable(),
+        transactions: z.array(z.object({
+          date: z.string(),
+          description: z.string(),
+          amount: z.string(),
+          category: z.string().optional().nullable(),
+          checksum: z.string(),
+          rawRow: z.any(),
+        })),
+      });
+
+      const validatedData = commitSchema.parse(req.body);
+      const { accountId, fileName, format, sourceInstitution, transactions: txnsToImport } = validatedData;
+
+      const session = await storage.createImportSession({
+        accountId,
+        fileName,
+        format,
+        sourceInstitution,
+        status: "processing",
+        totalRows: txnsToImport.length,
+      });
+
+      let importedCount = 0;
+      let duplicateCount = 0;
+      let errorCount = 0;
+
+      for (const txn of txnsToImport) {
+        try {
+          const amountNum = parseFloat(txn.amount);
+          
+          if (isNaN(amountNum) || !isFinite(amountNum)) {
+            await storage.createImportSessionItem({
+              sessionId: session.id,
+              transactionId: null,
+              outcome: "error",
+              rowData: JSON.stringify(txn.rawRow || txn),
+              errorMessage: `Invalid amount: ${txn.amount}`,
+            });
+            errorCount++;
+            continue;
+          }
+
+          const existingTxn = await storage.findTransactionByChecksum(accountId, txn.checksum);
+          
+          if (existingTxn) {
+            await storage.createImportSessionItem({
+              sessionId: session.id,
+              transactionId: existingTxn.id,
+              outcome: "duplicate",
+              rowData: JSON.stringify(txn.rawRow || txn),
+              errorMessage: null,
+            });
+            duplicateCount++;
+            continue;
+          }
+          const transactionData = {
+            accountId,
+            toAccountId: null,
+            date: txn.date,
+            amount: Math.abs(amountNum).toFixed(2),
+            description: txn.description,
+            category: txn.category || null,
+            type: amountNum < 0 ? "expense" as const : "income" as const,
+            status: "posted" as const,
+            notes: null,
+            externalId: null,
+            source: "imported" as const,
+            checksum: txn.checksum,
+            importSessionId: session.id,
+          };
+
+          const createdTxn = await storage.createTransaction(transactionData);
+          
+          await storage.createImportSessionItem({
+            sessionId: session.id,
+            transactionId: createdTxn.id,
+            outcome: "imported",
+            rowData: JSON.stringify(txn.rawRow || txn),
+            errorMessage: null,
+          });
+          importedCount++;
+        } catch (error: any) {
+          console.error("Error importing transaction:", error);
+          await storage.createImportSessionItem({
+            sessionId: session.id,
+            transactionId: null,
+            outcome: "error",
+            rowData: JSON.stringify(txn.rawRow || txn),
+            errorMessage: error.message || "Unknown error",
+          });
+          errorCount++;
+        }
+      }
+
+      await storage.updateImportSession(session.id, {
+        status: "completed",
+        importedRows: importedCount,
+        skippedRows: duplicateCount,
+        errorRows: errorCount,
+        summary: JSON.stringify({
+          imported: importedCount,
+          duplicates: duplicateCount,
+          errors: errorCount,
+        }),
+      });
+
+      res.json({
+        success: true,
+        sessionId: session.id,
+        summary: {
+          totalRows: txnsToImport.length,
+          imported: importedCount,
+          duplicates: duplicateCount,
+          errors: errorCount,
+        },
+      });
+    } catch (error: any) {
+      console.error("Import commit error:", error);
+      res.status(500).json({ 
+        error: error.message || "Failed to commit import",
         success: false
       });
     }

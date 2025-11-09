@@ -9,11 +9,17 @@ import {
   type InsertGoal,
   type Transaction,
   type InsertTransaction,
+  type ImportSession,
+  type InsertImportSession,
+  type ImportSessionItem,
+  type InsertImportSessionItem,
   accounts,
   incomeRules,
   bills,
   goals,
-  transactions
+  transactions,
+  importSessions,
+  importSessionItems
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/neon-serverless";
 import { Pool, neonConfig } from "@neondatabase/serverless";
@@ -57,6 +63,12 @@ export interface IStorage {
   createTransaction(transaction: InsertTransaction): Promise<Transaction>;
   updateTransaction(id: number, transaction: Partial<InsertTransaction>): Promise<Transaction | undefined>;
   deleteTransaction(id: number): Promise<boolean>;
+  findTransactionByChecksum(accountId: number, checksum: string): Promise<Transaction | undefined>;
+
+  // Import Sessions
+  createImportSession(session: InsertImportSession): Promise<ImportSession>;
+  updateImportSession(id: number, session: Partial<InsertImportSession>): Promise<ImportSession | undefined>;
+  createImportSessionItem(item: InsertImportSessionItem): Promise<ImportSessionItem>;
 }
 
 export class PostgresStorage implements IStorage {
@@ -283,6 +295,37 @@ export class PostgresStorage implements IStorage {
   async deleteTransaction(id: number): Promise<boolean> {
     const result = await this.db.delete(transactions).where(eq(transactions.id, id)).returning();
     return result.length > 0;
+  }
+
+  async findTransactionByChecksum(accountId: number, checksum: string): Promise<Transaction | undefined> {
+    const result = await this.db
+      .select()
+      .from(transactions)
+      .where(and(
+        eq(transactions.accountId, accountId),
+        eq(transactions.checksum, checksum)
+      ));
+    return result[0];
+  }
+
+  // Import Sessions
+  async createImportSession(insertSession: InsertImportSession): Promise<ImportSession> {
+    const result = await this.db.insert(importSessions).values(insertSession).returning();
+    return result[0];
+  }
+
+  async updateImportSession(id: number, updates: Partial<InsertImportSession>): Promise<ImportSession | undefined> {
+    const result = await this.db
+      .update(importSessions)
+      .set(updates)
+      .where(eq(importSessions.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async createImportSessionItem(insertItem: InsertImportSessionItem): Promise<ImportSessionItem> {
+    const result = await this.db.insert(importSessionItems).values(insertItem).returning();
+    return result[0];
   }
 }
 
