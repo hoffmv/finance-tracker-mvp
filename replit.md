@@ -52,9 +52,20 @@ Preferred communication style: Simple, everyday language.
 - JSON request/response format with Zod schema validation
 
 **Business Logic Layers:**
-- `server/storage.ts`: Abstraction layer for data persistence (currently in-memory, designed for easy database migration)
+- `server/storage.ts`: Abstraction layer for data persistence with PostgreSQL database
+  - Implements computed balance calculation from transaction ledger
+  - Each account's computed balance = base balance + sum of posted/reconciled transactions
 - `server/forecast.ts`: Financial forecasting engine that simulates cash flow over time
+  - Uses computed balances as starting point for projections
 - `server/routes.ts`: Request handlers and endpoint registration
+
+**Computed Balance System:**
+- Account balances are computed dynamically from the transaction ledger
+- Calculation: `base balance + income - expense + adjustment - transfers_out + transfers_in`
+- Only includes posted/reconciled transactions (excludes pending)
+- Exposed via `computedBalance` field on GET /api/accounts
+- Frontend displays computed balances on Dashboard, Accounts page, and Account cards
+- Forecast and transfer recommendation engines use computed balances for accurate projections
 
 **Forecasting Algorithm:**
 - Date-based projection system that calculates future account balances

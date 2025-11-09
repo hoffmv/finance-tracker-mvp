@@ -25,7 +25,7 @@ export default function Dashboard() {
   const isLoading = accountsLoading || incomeLoading || billsLoading;
 
   const stats = {
-    totalBalance: accounts?.reduce((sum, acc) => sum + acc.balance, 0) || 0,
+    totalBalance: accounts?.reduce((sum, acc) => sum + ((acc as any).computedBalance ?? acc.balance), 0) || 0,
     accountCount: accounts?.length || 0,
     monthlyIncome: income?.reduce((sum, rule) => {
       const multiplier = rule.frequency === 'weekly' ? 4.33 : rule.frequency === 'biweekly' ? 2.17 : rule.frequency === 'semimonthly' ? 2 : 1;
@@ -120,21 +120,24 @@ export default function Dashboard() {
             </Link>
           </CardHeader>
           <CardContent className="space-y-3">
-            {accounts.slice(0, 4).map((account) => (
-              <div
-                key={account.id}
-                className="flex items-center justify-between p-3 rounded-md bg-muted/50 hover-elevate"
-                data-testid={`account-summary-${account.id}`}
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="font-medium truncate">{account.name}</div>
-                  <div className="text-xs text-muted-foreground capitalize">{account.type.replace('_', ' ')}</div>
+            {accounts.slice(0, 4).map((account) => {
+              const displayBalance = (account as any).computedBalance ?? account.balance;
+              return (
+                <div
+                  key={account.id}
+                  className="flex items-center justify-between p-3 rounded-md bg-muted/50 hover-elevate"
+                  data-testid={`account-summary-${account.id}`}
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium truncate">{account.name}</div>
+                    <div className="text-xs text-muted-foreground capitalize">{account.type.replace('_', ' ')}</div>
+                  </div>
+                  <div className={`text-base font-mono font-semibold ${displayBalance < 0 ? 'text-destructive' : ''}`}>
+                    ${Math.abs(displayBalance).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  </div>
                 </div>
-                <div className={`text-base font-mono font-semibold ${account.balance < 0 ? 'text-destructive' : ''}`}>
-                  ${Math.abs(account.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </CardContent>
         </Card>
 

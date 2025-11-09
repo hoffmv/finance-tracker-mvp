@@ -264,9 +264,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/forecast", async (req, res) => {
     try {
       const days = parseInt(req.body.days) || 90;
-      const accounts = await storage.getAccounts();
+      const accountsWithComputed = await storage.getAccounts();
       const incomeRules = await storage.getIncomeRules();
       const bills = await storage.getBills();
+
+      // Map accounts to use computedBalance as the starting balance
+      const accounts = accountsWithComputed.map(acc => ({
+        ...acc,
+        balance: acc.computedBalance
+      }));
 
       const forecast = simulateForecast(accounts, incomeRules, bills, days);
       res.json(forecast);
@@ -279,9 +285,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/transfer-recommendations", async (req, res) => {
     try {
       const days = parseInt(req.body.days) || 30;
-      const accounts = await storage.getAccounts();
+      const accountsWithComputed = await storage.getAccounts();
       const incomeRules = await storage.getIncomeRules();
       const bills = await storage.getBills();
+
+      // Map accounts to use computedBalance as the starting balance
+      const accounts = accountsWithComputed.map(acc => ({
+        ...acc,
+        balance: acc.computedBalance
+      }));
 
       const recommendations = transferRecommendations(accounts, incomeRules, bills, days);
       res.json({ recommendations });

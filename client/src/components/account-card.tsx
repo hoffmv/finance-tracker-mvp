@@ -21,7 +21,10 @@ const accountTypeConfig = {
 export function AccountCard({ account, onClick, onDelete }: AccountCardProps) {
   const config = accountTypeConfig[account.type as keyof typeof accountTypeConfig];
   const Icon = config?.icon || Wallet;
-  const isNegative = account.balance < 0;
+  
+  // Use computedBalance if available, otherwise fall back to balance
+  const displayBalance = (account as any).computedBalance ?? account.balance;
+  const isNegative = displayBalance < 0;
 
   return (
     <Card
@@ -58,7 +61,7 @@ export function AccountCard({ account, onClick, onDelete }: AccountCardProps) {
       <CardContent className="space-y-3">
         <div>
           <div className={`text-2xl font-bold font-mono ${isNegative ? 'text-destructive' : ''}`}>
-            {isNegative ? '-' : ''}${Math.abs(account.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {isNegative ? '-' : ''}${Math.abs(displayBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
           {account.institution && (
             <div className="text-sm text-muted-foreground mt-1">

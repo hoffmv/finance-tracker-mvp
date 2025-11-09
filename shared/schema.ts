@@ -115,6 +115,7 @@ export type TransactionStatus = typeof transactionStatuses[number];
 export const transactions = pgTable("transactions", {
   id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
   accountId: integer("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  toAccountId: integer("to_account_id").references(() => accounts.id, { onDelete: "cascade" }), // For transfers
   date: pgDate("date").notNull(),
   amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
   description: text("description").notNull(),
@@ -129,6 +130,7 @@ export const transactions = pgTable("transactions", {
 
 export const insertTransactionSchema = createInsertSchema(transactions, {
   accountId: z.number().int().positive(),
+  toAccountId: z.number().int().positive().optional().nullable(),
   date: z.string().refine((val) => !isNaN(Date.parse(val)), "Invalid date"),
   amount: z.string().refine((val) => {
     const num = parseFloat(val);
@@ -141,7 +143,15 @@ export const insertTransactionSchema = createInsertSchema(transactions, {
   notes: z.string().optional().nullable(),
   externalId: z.string().optional().nullable(),
   source: z.string().optional().nullable(),
-}).omit({ id: true, createdAt: true });
+}).omit({ id: true, createdAt: true }).refine(
+  (data) => {
+    if (data.type === "transfer" && !data.toAccountId) {
+      return false;
+    }
+    return true;
+  },
+  { message: "Transfer transactions require toAccountId", path: ["toAccountId"] }
+);
 
 export type InsertTransaction = z.infer<typeof insertTransactionSchema>;
 export type Transaction = typeof transactions.$inferSelect;

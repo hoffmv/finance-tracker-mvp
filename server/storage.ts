@@ -17,7 +17,7 @@ import {
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/neon-serverless";
 import { Pool, neonConfig } from "@neondatabase/serverless";
-import { eq } from "drizzle-orm";
+import { eq, and, inArray, or, sql } from "drizzle-orm";
 import ws from "ws";
 
 neonConfig.webSocketConstructor = ws;
@@ -68,13 +68,83 @@ export class PostgresStorage implements IStorage {
   }
 
   // Accounts
-  async getAccounts(): Promise<Account[]> {
-    return await this.db.select().from(accounts);
+  async getAccounts(): Promise<(Account & { computedBalance: number })[]> {
+    const allAccounts = await this.db.select().from(accounts);
+    
+    // Compute balances for each account
+    const accountsWithComputedBalance = await Promise.all(
+      allAccounts.map(async (account) => {
+        const computedBalance = await this.computeAccountBalance(account.id);
+        return {
+          ...account,
+          computedBalance
+        };
+      })
+    );
+    
+    return accountsWithComputedBalance;
   }
 
-  async getAccount(id: number): Promise<Account | undefined> {
+  private async computeAccountBalance(accountId: number): Promise<number> {
+    // Get all posted and reconciled transactions for this account
+    const result = await this.db
+      .select({
+        type: transactions.type,
+        amount: transactions.amount,
+        accountId: transactions.accountId,
+        toAccountId: transactions.toAccountId,
+      })
+      .from(transactions)
+      .where(
+        and(
+          or(
+            eq(transactions.accountId, accountId),
+            eq(transactions.toAccountId, accountId)
+          ),
+          inArray(transactions.status, ['posted', 'reconciled'])
+        )
+      );
+
+    // Get base balance
+    const accountResult = await this.db
+      .select({ balance: accounts.balance })
+      .from(accounts)
+      .where(eq(accounts.id, accountId));
+    
+    const baseBalance = accountResult[0]?.balance ?? 0;
+
+    // Compute sum based on transaction types
+    let transactionSum = 0;
+    for (const txn of result) {
+      const amount = parseFloat(txn.amount);
+      
+      if (txn.type === 'income' && txn.accountId === accountId) {
+        transactionSum += amount;
+      } else if (txn.type === 'expense' && txn.accountId === accountId) {
+        transactionSum -= amount;
+      } else if (txn.type === 'adjustment' && txn.accountId === accountId) {
+        transactionSum += amount; // Adjustments are signed
+      } else if (txn.type === 'transfer') {
+        if (txn.accountId === accountId) {
+          transactionSum -= amount; // Money leaving this account
+        } else if (txn.toAccountId === accountId) {
+          transactionSum += amount; // Money arriving to this account
+        }
+      }
+    }
+
+    return baseBalance + transactionSum;
+  }
+
+  async getAccount(id: number): Promise<(Account & { computedBalance: number }) | undefined> {
     const result = await this.db.select().from(accounts).where(eq(accounts.id, id));
-    return result[0];
+    if (!result[0]) return undefined;
+    
+    const computedBalance = await this.computeAccountBalance(id);
+    return {
+      ...result[0],
+      computedBalance
+    };
   }
 
   async createAccount(insertAccount: InsertAccount): Promise<Account> {
