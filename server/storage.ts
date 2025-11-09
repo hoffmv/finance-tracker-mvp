@@ -23,8 +23,34 @@ import {
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/neon-serverless";
 import { Pool, neonConfig } from "@neondatabase/serverless";
-import { eq, and, inArray, or, sql } from "drizzle-orm";
+import { eq, and, inArray, or, sql, gte, lte, like, desc, count as drizzleCount } from "drizzle-orm";
 import ws from "ws";
+
+export interface TransactionFilters {
+  accountIds?: number[];
+  dateFrom?: string;
+  dateTo?: string;
+  types?: string[];
+  statuses?: string[];
+  amountMin?: number;
+  amountMax?: number;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface TransactionListResult {
+  transactions: Transaction[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+export interface TransactionSummary {
+  count: number;
+  total: number;
+}
 
 neonConfig.webSocketConstructor = ws;
 
@@ -58,7 +84,8 @@ export interface IStorage {
   deleteGoal(id: number): Promise<boolean>;
 
   // Transactions
-  getTransactions(accountId?: number): Promise<Transaction[]>;
+  getTransactions(filters?: TransactionFilters): Promise<TransactionListResult>;
+  getTransactionSummary(filters?: Omit<TransactionFilters, 'page' | 'limit'>): Promise<TransactionSummary>;
   getTransaction(id: number): Promise<Transaction | undefined>;
   createTransaction(transaction: InsertTransaction): Promise<Transaction>;
   updateTransaction(id: number, transaction: Partial<InsertTransaction>): Promise<Transaction | undefined>;
@@ -266,11 +293,118 @@ export class PostgresStorage implements IStorage {
   }
 
   // Transactions
-  async getTransactions(accountId?: number): Promise<Transaction[]> {
-    if (accountId) {
-      return await this.db.select().from(transactions).where(eq(transactions.accountId, accountId));
+  async getTransactions(filters?: TransactionFilters): Promise<TransactionListResult> {
+    // Validate and clamp pagination parameters
+    const page = Math.max(1, filters?.page || 1);
+    const limit = Math.max(1, Math.min(200, filters?.limit || 50));
+    const offset = (page - 1) * limit;
+
+    // Build where conditions
+    const conditions = this.buildTransactionFilters(filters);
+
+    // Get total count
+    const countResult = await this.db
+      .select({ count: drizzleCount() })
+      .from(transactions)
+      .where(conditions.length > 0 ? and(...conditions) : undefined);
+    
+    // Parse count result (may be string, bigint, or number depending on driver)
+    const total = parseInt(String(countResult[0]?.count || 0), 10);
+
+    // Get transactions with pagination
+    const results = await this.db
+      .select()
+      .from(transactions)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(transactions.date), desc(transactions.id))
+      .limit(limit)
+      .offset(offset);
+
+    return {
+      transactions: results,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit)
+    };
+  }
+
+  async getTransactionSummary(filters?: Omit<TransactionFilters, 'page' | 'limit'>): Promise<TransactionSummary> {
+    const conditions = this.buildTransactionFilters(filters);
+
+    const result = await this.db
+      .select({
+        count: drizzleCount(),
+        total: sql<string>`
+          COALESCE(
+            SUM(
+              CASE 
+                WHEN ${transactions.type} = 'income' THEN CAST(${transactions.amount} AS DECIMAL)
+                WHEN ${transactions.type} = 'expense' THEN -CAST(${transactions.amount} AS DECIMAL)
+                WHEN ${transactions.type} = 'adjustment' THEN CAST(${transactions.amount} AS DECIMAL)
+                ELSE 0
+              END
+            ),
+            0
+          )
+        `
+      })
+      .from(transactions)
+      .where(conditions.length > 0 ? and(...conditions) : undefined);
+
+    return {
+      count: parseInt(String(result[0]?.count || 0), 10),
+      total: parseFloat(String(result[0]?.total || 0))
+    };
+  }
+
+  private buildTransactionFilters(filters?: TransactionFilters): any[] {
+    const conditions: any[] = [];
+
+    if (!filters) return conditions;
+
+    // Account filter (multi-select) - include both accountId and toAccountId for transfers
+    if (filters.accountIds && filters.accountIds.length > 0) {
+      conditions.push(
+        or(
+          inArray(transactions.accountId, filters.accountIds),
+          inArray(transactions.toAccountId, filters.accountIds)
+        )
+      );
     }
-    return await this.db.select().from(transactions);
+
+    // Date range filter
+    if (filters.dateFrom) {
+      conditions.push(gte(transactions.date, filters.dateFrom));
+    }
+    if (filters.dateTo) {
+      conditions.push(lte(transactions.date, filters.dateTo));
+    }
+
+    // Type filter (multi-select)
+    if (filters.types && filters.types.length > 0) {
+      conditions.push(inArray(transactions.type, filters.types));
+    }
+
+    // Status filter (multi-select)
+    if (filters.statuses && filters.statuses.length > 0) {
+      conditions.push(inArray(transactions.status, filters.statuses));
+    }
+
+    // Amount range filter (amount is stored as text, cast to decimal for comparison)
+    if (filters.amountMin !== undefined) {
+      conditions.push(gte(sql`CAST(${transactions.amount} AS DECIMAL)`, filters.amountMin));
+    }
+    if (filters.amountMax !== undefined) {
+      conditions.push(lte(sql`CAST(${transactions.amount} AS DECIMAL)`, filters.amountMax));
+    }
+
+    // Text search on description (case-insensitive using ILIKE)
+    if (filters.search) {
+      conditions.push(sql`${transactions.description} ILIKE ${`%${filters.search}%`}`);
+    }
+
+    return conditions;
   }
 
   async getTransaction(id: number): Promise<Transaction | undefined> {

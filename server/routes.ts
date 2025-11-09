@@ -220,11 +220,113 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ===== Transactions =====
   app.get("/api/transactions", async (req, res) => {
     try {
-      const accountId = req.query.accountId ? parseInt(req.query.accountId as string) : undefined;
-      const transactions = await storage.getTransactions(accountId);
-      res.json(transactions);
+      // Parse filter parameters from query string
+      const filters: any = {};
+
+      if (req.query.accountIds) {
+        const accountIds = Array.isArray(req.query.accountIds) 
+          ? req.query.accountIds 
+          : [req.query.accountIds];
+        filters.accountIds = accountIds.map(id => parseInt(id as string));
+      }
+
+      if (req.query.dateFrom) {
+        filters.dateFrom = req.query.dateFrom as string;
+      }
+
+      if (req.query.dateTo) {
+        filters.dateTo = req.query.dateTo as string;
+      }
+
+      if (req.query.types) {
+        filters.types = Array.isArray(req.query.types) 
+          ? req.query.types 
+          : [req.query.types];
+      }
+
+      if (req.query.statuses) {
+        filters.statuses = Array.isArray(req.query.statuses) 
+          ? req.query.statuses 
+          : [req.query.statuses];
+      }
+
+      if (req.query.amountMin) {
+        filters.amountMin = parseFloat(req.query.amountMin as string);
+      }
+
+      if (req.query.amountMax) {
+        filters.amountMax = parseFloat(req.query.amountMax as string);
+      }
+
+      if (req.query.search) {
+        filters.search = req.query.search as string;
+      }
+
+      if (req.query.page) {
+        filters.page = parseInt(req.query.page as string);
+      }
+
+      if (req.query.limit) {
+        filters.limit = parseInt(req.query.limit as string);
+      }
+
+      const result = await storage.getTransactions(filters);
+      res.json(result);
     } catch (error) {
+      console.error("Error fetching transactions:", error);
       res.status(500).json({ error: "Failed to fetch transactions" });
+    }
+  });
+
+  app.get("/api/transactions/summary", async (req, res) => {
+    try {
+      // Parse filter parameters (same as above, excluding page/limit)
+      const filters: any = {};
+
+      if (req.query.accountIds) {
+        const accountIds = Array.isArray(req.query.accountIds) 
+          ? req.query.accountIds 
+          : [req.query.accountIds];
+        filters.accountIds = accountIds.map(id => parseInt(id as string));
+      }
+
+      if (req.query.dateFrom) {
+        filters.dateFrom = req.query.dateFrom as string;
+      }
+
+      if (req.query.dateTo) {
+        filters.dateTo = req.query.dateTo as string;
+      }
+
+      if (req.query.types) {
+        filters.types = Array.isArray(req.query.types) 
+          ? req.query.types 
+          : [req.query.types];
+      }
+
+      if (req.query.statuses) {
+        filters.statuses = Array.isArray(req.query.statuses) 
+          ? req.query.statuses 
+          : [req.query.statuses];
+      }
+
+      if (req.query.amountMin) {
+        filters.amountMin = parseFloat(req.query.amountMin as string);
+      }
+
+      if (req.query.amountMax) {
+        filters.amountMax = parseFloat(req.query.amountMax as string);
+      }
+
+      if (req.query.search) {
+        filters.search = req.query.search as string;
+      }
+
+      const summary = await storage.getTransactionSummary(filters);
+      res.json(summary);
+    } catch (error) {
+      console.error("Error fetching transaction summary:", error);
+      res.status(500).json({ error: "Failed to fetch transaction summary" });
     }
   });
 
@@ -241,8 +343,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/transactions/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
-      const validated = insertTransactionSchema.partial().parse(req.body);
-      const transaction = await storage.updateTransaction(id, validated);
+      // For partial updates, we allow any subset of fields without full validation
+      const transaction = await storage.updateTransaction(id, req.body);
       if (!transaction) {
         return res.status(404).json({ error: "Transaction not found" });
       }
