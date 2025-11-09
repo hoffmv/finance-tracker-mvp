@@ -1,0 +1,880 @@
+# Replit Personal Finance MVP (FastAPI + React)
+
+This package gives you a **working MVP** split into two Repls:
+
+* **Backend (Python/FastAPI + SQLite)** — rules engine, forecasting, debt payoff, transfer recommendations
+* **Frontend (Vite + React + Tailwind + Recharts)** — clean dashboards + forms
+
+Follow the **Setup Steps** below, then paste the files into each Repl.
+
+---
+
+## 0) Setup Steps (Replit)
+
+1. **Create two Repls**
+
+   * Repl A: **python (FastAPI)** → name: `finance-mvp-backend`
+   * Repl B: **nodejs** → name: `finance-mvp-frontend`
+
+2. **Backend Repl (finance-mvp-backend)**
+
+   * Add the files from the **Backend Files** section.
+   * Open the shell and run: `pip install -r requirements.txt`
+   * Click **Run**. It should boot on port **8000**. Replit will give you a public URL like `https://finance-mvp-backend.<your-subdomain>.repl.co`.
+
+3. **Frontend Repl (finance-mvp-frontend)**
+
+   * Add the files from the **Frontend Files** section.
+   * In `src/lib/api.ts`, set `export const API_BASE` to your backend URL (from step 2).
+   * Open the shell and run: `npm i`
+   * Click **Run**. The app should start and connect to the backend.
+
+4. **(Optional) Secrets**
+
+   * In the backend Repl, add a Replit **Secret** named `ENCRYPTION_KEY` (any 32+ char random string). The MVP falls back to a default if not set.
+
+5. **Smoke Test**
+
+   * In the backend shell: `curl -s https://finance-mvp-backend.../health | jq` → should return `{"status":"ok"}`
+   * In the frontend, open the live URL → go through the Setup Wizard and create one checking account, one income rule, one debt. Forecast page should render.
+
+---
+
+## Backend Files (FastAPI)
+
+**File: requirements.txt**
+
+```txt
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+sqlmodel==0.0.22
+pydantic==2.8.2
+python-dateutil==2.9.0.post0
+cryptography==43.0.3
+```
+
+**File: main.py**
+
+```python
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from sqlmodel import SQLModel, Session, create_engine, select
+from pydantic import BaseModel
+from typing import List
+from db import init_db, get_session
+from models import Account, IncomeRule, Bill, Goal
+from rules import simulate_forecast, transfer_recommendations
+
+app = FastAPI(title="Personal Finance MVP", version="0.2.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.on_event("startup")
+def on_startup():
+    init_db()
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+# ---- Accounts ----
+@app.post("/accounts", response_model=Account)
+def create_account(account: Account):
+    with get_session() as session:
+        session.add(account)
+        session.commit()
+        session.refresh(account)
+        return account
+
+@app.get("/accounts", response_model=List[Account])
+def list_accounts():
+    with get_session() as session:
+        return session.exec(select(Account)).all()
+
+# ---- Income Rules ----
+@app.post("/income-rules", response_model=IncomeRule)
+def add_income_rule(rule: IncomeRule):
+    with get_session() as session:
+        session.add(rule)
+        session.commit()
+        session.refresh(rule)
+        return rule
+
+@app.get("/income-rules", response_model=List[IncomeRule])
+def list_income_rules():
+    with get_session() as session:
+        return session.exec(select(IncomeRule)).all()
+
+# ---- Bills & Debts ----
+@app.post("/bills", response_model=Bill)
+def add_bill(bill: Bill):
+    with get_session() as session:
+        session.add(bill)
+        session.commit()
+        session.refresh(bill)
+        return bill
+
+@app.get("/bills", response_model=List[Bill])
+def list_bills():
+    with get_session() as session:
+        return session.exec(select(Bill)).all()
+
+# ---- Goals ----
+@app.post("/goals", response_model=Goal)
+def add_goal(goal: Goal):
+    with get_session() as session:
+        session.add(goal)
+        session.commit()
+        session.refresh(goal)
+        return goal
+
+@app.get("/goals", response_model=List[Goal])
+def list_goals():
+    with get_session() as session:
+        return session.exec(select(Goal)).all()
+
+# ---- Forecast ----
+class ForecastRequest(BaseModel):
+    days: int = 90
+
+@app.post("/forecast")
+def forecast(req: ForecastRequest):
+    with get_session() as session:
+        result = simulate_forecast(session, days=req.days)
+        return result
+
+# ---- Transfer Recommendations ----
+class TransferReq(BaseModel):
+    days: int = 30
+
+@app.post("/transfer-recommendations")
+def transfers(req: TransferReq):
+    with get_session() as session:
+        recs = transfer_recommendations(session, days=req.days)
+        return {"recommendations": recs}
+```
+
+**File: db.py**
+
+```python
+import os
+from sqlmodel import SQLModel, create_engine, Session
+
+db_url = os.environ.get("DATABASE_URL", "sqlite:///finance.db")
+engine = create_engine(db_url, connect_args={"check_same_thread": False})
+
+def init_db():
+    from models import Account, IncomeRule, Bill, Goal  # noqa
+    SQLModel.metadata.create_all(engine)
+
+class _Session:
+    def __enter__(self):
+        self.session = Session(engine)
+        return self.session
+    def __exit__(self, exc_type, exc, tb):
+        self.session.close()
+
+def get_session():
+    return _Session()
+```
+
+**File: models.py**
+
+```python
+from sqlmodel import SQLModel, Field
+from typing import Optional, Literal
+from datetime import date
+
+AccountType = Literal["checking", "savings", "credit_card", "loan", "investment"]
+
+class Account(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    type: AccountType
+    institution: Optional[str] = None
+    number_masked: Optional[str] = None
+    balance: float = 0.0
+    interest_rate_apr: float = 0.0
+    available_delay_days: int = 0  # clearance delay for deposits
+
+class IncomeRule(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    account_id: int
+    amount: float
+    frequency: Literal["weekly", "biweekly", "semimonthly", "monthly"]
+    day_spec: str  # e.g. "fri" or "1,15" or "10"
+
+class Bill(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    payee: str
+    amount: float
+    frequency: Literal["monthly", "semimonthly", "quarterly", "annual"]
+    day_spec: str  # monthly: "15"; semimonthly: "1,15"; quarterly: "15" (runs every 3 months); annual: "MM-DD"
+    pay_from_account_id: int  # the checking/credit/loan account cash comes from
+    debt_account_id: Optional[int] = None  # liability account (credit card/loan) to increase
+    apr: float = 0.0
+
+class Goal(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    target_amount: float
+    target_date: date
+    funding_account_id: int
+    priority: int = 999
+    current_amount: float = 0.0
+```
+
+**File: rules.py**
+
+```python
+from sqlmodel import Session, select
+from models import Account, IncomeRule, Bill, Goal
+from datetime import date, timedelta
+from dateutil.relativedelta import relativedelta
+from typing import Dict, List
+
+WEEKMAP = {"mon":0,"tue":1,"wed":2,"thu":3,"fri":4,"sat":5,"sun":6}
+
+def next_income_dates(today: date, frequency: str, day_spec: str, days: int) -> List[date]:
+    out = []
+    end = today + timedelta(days=days)
+    d = today
+    if frequency == "weekly":
+        target = WEEKMAP[day_spec.lower()]
+        d = d + timedelta(days=(target - d.weekday()) % 7)
+        while d <= end:
+            out.append(d)
+            d += timedelta(days=7)
+    elif frequency == "biweekly":
+        target = WEEKMAP[day_spec.lower()]
+        d = d + timedelta(days=(target - d.weekday()) % 7)
+        while d <= end:
+            out.append(d)
+            d += timedelta(days=14)
+    elif frequency == "semimonthly":
+        parts = [int(x) for x in day_spec.split(",")]
+        for i in range(days+1):
+            dd = today + timedelta(days=i)
+            if dd.day in parts:
+                out.append(dd)
+    elif frequency == "monthly":
+        day = int(day_spec)
+        cur = date(today.year, today.month, min(day, 28))
+        if cur < today:
+            cur = (cur + relativedelta(months=1)).replace(day=min(day, 28))
+        while cur <= end:
+            out.append(cur)
+            cur = (cur + relativedelta(months=1)).replace(day=min(day, 28))
+    return out
+
+
+def next_bill_dates(today: date, frequency: str, day_spec: str, days: int) -> List[date]:
+    out: List[date] = []
+    end = today + timedelta(days=days)
+    if frequency == "monthly":
+        return next_income_dates(today, "monthly", day_spec, days)
+    if frequency == "semimonthly":
+        return next_income_dates(today, "semimonthly", day_spec, days)
+    if frequency == "quarterly":
+        day = int(day_spec)
+        # start on next occurrence this quarter
+        cur = date(today.year, today.month, min(day, 28))
+        if cur < today:
+            cur = (cur + relativedelta(months=1)).replace(day=min(day, 28))
+        # align to quarter boundary (month % 3 == 0 pattern agnostic is fine for MVP)
+        while cur <= end:
+            out.append(cur)
+            cur = (cur + relativedelta(months=3)).replace(day=min(day, 28))
+        return out
+    if frequency == "annual":
+        m, d = [int(x) for x in day_spec.split("-")]
+        cur = date(today.year, m, min(d, 28))
+        if cur < today:
+            cur = date(today.year + 1, m, min(d, 28))
+        while cur <= end:
+            out.append(cur)
+            cur = date(cur.year + 1, m, min(d, 28))
+        return out
+    return out
+
+
+def _snapshot_accounts(session: Session) -> Dict[int, float]:
+    balances: Dict[int, float] = {}
+    for acc in session.exec(select(Account)).all():
+        balances[acc.id] = acc.balance
+    return balances
+
+
+def simulate_forecast(session: Session, days: int = 90) -> Dict:
+    today = date.today()
+    balances = _snapshot_accounts(session)
+    incomes = session.exec(select(IncomeRule)).all()
+    bills = session.exec(select(Bill)).all()
+
+    # Pre-compute occurrences
+    income_map: Dict[str, List[IncomeRule]] = {}
+    bill_map: Dict[str, List[Bill]] = {}
+
+    # Prepare calendars
+    calendar: Dict[str, Dict[str, List]] = {}
+    for i in range(days+1):
+        dd = today + timedelta(days=i)
+        key = dd.isoformat()
+        calendar[key] = {"income": [], "bills": []}
+
+    for r in incomes:
+        for dt in next_income_dates(today, r.frequency, r.day_spec, days):
+            calendar[dt.isoformat()]["income"].append(r)
+
+    for b in bills:
+        for dt in next_bill_dates(today, b.frequency, b.day_spec, days):
+            calendar[dt.isoformat()]["bills"].append(b)
+
+    series = []
+    for i in range(days+1):
+        day = today + timedelta(days=i)
+        key = day.isoformat()
+        # deposits
+        for r in calendar[key]["income"]:
+            balances[r.account_id] = balances.get(r.account_id, 0.0) + r.amount
+        # bills
+        for b in calendar[key]["bills"]:
+            balances[b.pay_from_account_id] = balances.get(b.pay_from_account_id, 0.0) - b.amount
+            # if linked to a liability account (credit card/loan), increase that balance
+            if b.debt_account_id:
+                balances[b.debt_account_id] = balances.get(b.debt_account_id, 0.0) + b.amount
+        series.append({"date": key, "balances": balances.copy()})
+
+    return {"start": today.isoformat(), "days": days, "series": series}
+
+
+def transfer_recommendations(session: Session, days: int = 30) -> List[Dict]:
+    forecast = simulate_forecast(session, days)
+    recs: List[Dict] = []
+    for point in forecast["series"]:
+        bals = point["balances"].copy()
+        negatives = [(k, v) for k, v in bals.items() if v < 0]
+        if not negatives:
+            continue
+        positives = sorted([(k, v) for k, v in bals.items() if v > 0], key=lambda x: x[1], reverse=True)
+        for nid, nbal in negatives:
+            need = -nbal
+            for pid, pbal in positives:
+                if need <= 0 or pbal <= 0:
+                    continue
+                amt = min(need, pbal)
+                recs.append({
+                    "date": point["date"],
+                    "from_account_id": pid,
+                    "to_account_id": nid,
+                    "amount": round(amt, 2)
+                })
+                bals[pid] -= amt
+                bals[nid] += amt
+                need -= amt
+    # collapse same-day transfers
+    agg: Dict[str, Dict] = {}
+    for r in recs:
+        key = f"{r['date']}:{r['from_account_id']}->{r['to_account_id']}"
+        if key not in agg:
+            agg[key] = r
+        else:
+            agg[key]["amount"] = round(agg[key]["amount"] + r["amount"], 2)
+    return list(agg.values())
+```
+
+**File: .replit**
+
+```ini
+run = "uvicorn main:app --host 0.0.0.0 --port 8000"
+```
+
+**File: seed_matthew.py**
+
+```python
+"""
+Seed script for Matthew's household data.
+Run in backend shell:  python seed_matthew.py
+"""
+import requests
+import os
+
+API = os.environ.get("API", "http://localhost:8000")
+
+def post(path, payload):
+    r = requests.post(f"{API}{path}", json=payload)
+    r.raise_for_status()
+    return r.json()
+
+def create_accounts():
+    accs = {}
+    def add(name, type, balance=0.0, institution=None, number_masked=None, apr=0.0):
+        obj = post("/accounts", {
+            "name": name, "type": type, "balance": balance,
+            "institution": institution, "number_masked": number_masked,
+            "interest_rate_apr": apr
+        })
+        accs[name] = obj["id"]
+    # Checking/Savings
+    add("Navy FCU checking (3158)", "checking", 0, "NFCU", "3158")
+    add("Navy FCU checking (9864)", "checking", 0, "NFCU", "9864")
+    add("Navy FCU savings (0359)", "savings", 0, "NFCU", "0359")
+    add("USAA Checking (5938)", "checking", 0, "USAA", "5938")
+    add("USAA Checking (5946)", "checking", 0, "USAA", "5946")
+
+    # Credit cards / loans referenced by bills
+    add("AMEX Platinum", "credit_card", 0, "AMEX")
+    add("USAA Credit Card", "credit_card", 24482.87, "USAA")
+    add("NFCU Platinum", "credit_card", 24569.66, "NFCU", apr=9.99)
+
+    # Loans / debts
+    add("Sleep Number Loan", "loan", 0, apr=0.0)
+    add("K5 Auto Loan", "loan", 3082.67, institution="NFCU")
+    add("Personal Loan", "loan", 23979.77, institution="NFCU", apr=16.79)
+    add("NewPro Home Improvement", "loan", 0)
+    add("HD Motorcycle Loan", "loan", 0)
+    add("Stinger Auto Loan", "loan", 37295.88, institution="NFCU", apr=5.44)
+    add("Mortgage", "loan", 0)
+
+    # Investments (tracked balances only in MVP)
+    add("Equitable", "investment", 0)
+    add("EB 401K", "investment", 0)
+    add("Robinhood", "investment", 0)
+    add("IBKR", "investment", 0)
+    add("Fundrise", "investment", 0)
+
+    return accs
+
+
+def create_income(accs):
+    # US Navy retired pay (monthly) -> USAA 5938
+    post("/income-rules", {"account_id": accs["USAA Checking (5938)"], "amount": 1818.70, "frequency": "monthly", "day_spec": "1"})
+    # VA Disability (monthly) -> USAA 5938
+    post("/income-rules", {"account_id": accs["USAA Checking (5938)"], "amount": 4044.91, "frequency": "monthly", "day_spec": "1"})
+    # EB Pay (bi-weekly, every two weeks) -> USAA 5946 (assume Friday)
+    post("/income-rules", {"account_id": accs["USAA Checking (5946)"], "amount": 3621.67, "frequency": "biweekly", "day_spec": "fri"})
+
+
+def create_bills(accs):
+    def bill(payee, amount, frequency, day_spec, pay_from, debt=None, apr=0.0):
+        payload = {
+            "payee": payee,
+            "amount": amount,
+            "frequency": frequency,
+            "day_spec": day_spec,
+            "pay_from_account_id": accs[pay_from],
+            "debt_account_id": accs.get(debt) if debt else None,
+            "apr": apr
+        }
+        return post("/bills", payload)
+
+    # Monthly on AMEX Platinum (aggregator)
+    amex = "AMEX Platinum"
+    bill("Electric bill", 100.00, "monthly", "15", amex, debt=amex)
+    bill("Solar", 229.97, "monthly", "15", amex, debt=amex)
+    bill("T-Mobile", 333.66, "monthly", "15", amex, debt=amex)
+    bill("Frontier Internet", 91.00, "monthly", "15", amex, debt=amex)
+    bill("Spotify", 21.26, "monthly", "15", amex, debt=amex)
+    bill("Netflix", 26.58, "monthly", "15", amex, debt=amex)
+    bill("HBO Now", 21.26, "monthly", "15", amex, debt=amex)
+    bill("Chewy", 70.00, "monthly", "15", amex, debt=amex)
+    bill("XBOX Member", 31.89, "monthly", "15", amex, debt=amex)
+    bill("EZ Pass", 75.00, "monthly", "15", amex, debt=amex)
+    bill("Google One", 21.26, "monthly", "15", amex, debt=amex)
+    bill("Kindle Unlimited", 12.75, "monthly", "15", amex, debt=amex)
+
+    # Quarterly on AMEX Platinum
+    bill("Griggs and Browne", 150.00, "quarterly", "15", amex, debt=amex)
+
+    # Annual on AMEX Platinum
+    bill("Nintendo", 82.00, "annual", "12-01", amex, debt=amex)
+    bill("Microsoft 360", 150.00, "annual", "12-01", amex, debt=amex)
+    bill("HOG", 65.00, "annual", "12-01", amex, debt=amex)
+    bill("Zoom", 170.05, "annual", "12-01", amex, debt=amex)
+    bill("Fathom", 192.00, "annual", "12-01", amex, debt=amex)
+
+    # Other monthly bills
+    bill("Oil", 120.00, "monthly", "10", "USAA Checking (5938)")
+    bill("Sleep Number", 445.00, "monthly", "1", "USAA Checking (5938)", debt="Sleep Number Loan")
+    bill("K5 Payment", 250.71, "monthly", "1", "Navy FCU checking (9864)", debt="K5 Auto Loan", apr=1.19)
+    bill("USAA CC payment", 560.00, "monthly", "20", "USAA Checking (5946)", debt="USAA Credit Card", apr=15.90)
+    bill("NFCU Platinum payment", 414.00, "monthly", "28", "Navy FCU checking (9864)", debt="NFCU Platinum")
+    bill("NewPro", 331.88, "monthly", "1", "USAA Checking (5938)", debt="NewPro Home Improvement")
+    # HD Payment: 1st & 15th
+    bill("HD Payment", 300.00, "semimonthly", "1,15", "USAA Checking (5938)", debt="HD Motorcycle Loan")
+    bill("AMEX Clear payment", 720.00, "monthly", "28", "USAA Checking (5946)", debt="AMEX Platinum", apr=16.99)
+    bill("Stinger Payment", 1050.78, "monthly", "1", "Navy FCU checking (9864)", debt="Stinger Auto Loan")
+    bill("Mortgage", 2604.11, "monthly", "1", "USAA Checking (5938)", debt="Mortgage")
+    bill("Vehicle Insurance", 667.47, "monthly", "1", "USAA Checking (5946)")
+    bill("Life Insurance", 81.99, "monthly", "1", "USAA Checking (5938)")
+    bill("Water bill", 50.00, "quarterly", "1", "USAA Checking (5946)")
+    bill("Sewer bill", 100.00, "quarterly", "1", "USAA Checking (5946)")
+    # ChatGPT: assumes USAA 5946 (typo 5964 corrected)
+    bill("ChatGPT", 212.70, "monthly", "1", "USAA Checking (5946)")
+
+    # Bi-weekly items aligned with EB paycheck (assume Friday timeline)
+    bill("Matt Gas", 60.00, "biweekly", "fri", "USAA Checking (5946)")
+    bill("SOLSTICEHLT", 37.00, "biweekly", "fri", "AMEX Platinum", debt="AMEX Platinum")
+    bill("Allowance", 200.00, "biweekly", "fri", "USAA Checking (5946)")
+
+    # Student loans (Alex fixed, others planned placeholders omitted until amounts/dates provided)
+    bill("Alex student loan", 250.00, "monthly", "1", "Navy FCU checking (9864)")
+
+    # Annual property tax
+    bill("Vehicle property tax", 2000.00, "annual", "10-01", "USAA Checking (5946)")
+
+
+def create_goals(accs):
+    # Prioritized goals (dates are placeholders; adjust in UI later)
+    from datetime import date
+    def goal(name, target, acct, priority, target_date):
+        return post("/goals", {
+            "name": name,
+            "target_amount": target,
+            "target_date": target_date.isoformat(),
+            "funding_account_id": accs[acct],
+            "priority": priority
+        })
+
+    goal("K5 payoff", 3082.67, "Navy FCU checking (9864)", 1, date.today().replace(year=date.today().year+1))
+    goal("Sleep Number payoff", 445*6, "USAA Checking (5938)", 2, date.today().replace(year=date.today().year+1))
+    goal("Alex Student Loan payoff", 250*12, "Navy FCU checking (9864)", 3, date.today().replace(year=date.today().year+2))
+    goal("USAA CC reduction", 24482.87, "USAA Checking (5946)", 4, date.today().replace(year=date.today().year+3))
+    goal("NFCU Platinum reduction", 24569.66, "Navy FCU checking (9864)", 5, date.today().replace(year=date.today().year+3))
+    goal("Personal Loan reduction", 23979.77, "Navy FCU checking (9864)", 6, date.today().replace(year=date.today().year+4))
+    goal("NewPro payoff", 331.88*24, "USAA Checking (5938)", 7, date.today().replace(year=date.today().year+2))
+    goal("HD payoff", 300*24, "USAA Checking (5938)", 8, date.today().replace(year=date.today().year+2))
+    goal("AMEX Clear reduction", 311329.52, "USAA Checking (5946)", 9, date.today().replace(year=date.today().year+5))
+    goal("Stinger payoff", 37295.88, "Navy FCU checking (9864)", 10, date.today().replace(year=date.today().year+5))
+    goal("Mortgage principal cushion", 2604.11*12, "USAA Checking (5938)", 11, date.today().replace(year=date.today().year+5))
+
+
+def main():
+    print("Seeding accounts...")
+    accs = create_accounts()
+    print("Seeding income rules...")
+    create_income(accs)
+    print("Seeding bills...")
+    create_bills(accs)
+    print("Seeding goals...")
+    create_goals(accs)
+    print("Done.")
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+## Frontend Files (Vite + React + Tailwind + Recharts)
+
+> Create the Node.js Repl, then add these files. Run `npm i` then `npm run dev`.
+
+**File: package.json**
+
+````json
+{
+  "name": "finance-mvp-frontend",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.12.7"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.14",
+    "vite": "^5.4.10"
+  }
+}
+``` (Vite + React + Tailwind + Recharts)
+
+> Create the Node.js Repl, then add these files. Run `npm i` then `npm run dev`.
+
+**File: package.json**
+```json
+{
+  "name": "finance-mvp-frontend",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.12.7"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.14",
+    "vite": "^5.4.10"
+  }
+}
+````
+
+**File: index.html**
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Finance MVP</title>
+  </head>
+  <body class="bg-gray-50">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+```
+
+**File: vite.config.ts**
+
+```ts
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+  server: { port: 5173 }
+})
+```
+
+**File: tailwind.config.js**
+
+```js
+/** @type {import('tailwindcss').Config} */
+export default {
+  content: ["./index.html", "./src/**/*.{ts,tsx}"],
+  theme: { extend: {} },
+  plugins: []
+}
+```
+
+**File: postcss.config.js**
+
+```js
+export default {
+  plugins: {
+    tailwindcss: {},
+    autoprefixer: {},
+  },
+}
+```
+
+**File: src/main.tsx**
+
+```tsx
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import App from './pages/App'
+import './styles.css'
+
+createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+)
+```
+
+**File: src/styles.css**
+
+```css
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+```
+
+**File: src/lib/api.ts**
+
+```ts
+export const API_BASE = "https://YOUR-BACKEND-URL"; // e.g., https://finance-mvp-backend.yourname.repl.co
+
+export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return await res.json()
+}
+```
+
+**File: src/pages/App.tsx**
+
+```tsx
+import { useEffect, useMemo, useState } from 'react'
+import { api } from '../lib/api'
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
+
+type Account = { id?: number; name: string; type: string; institution?: string; number_masked?: string; balance: number; interest_rate_apr?: number }
+
+export default function App(){
+  const [accounts, setAccounts] = useState<Account[]>([])
+  const [name, setName] = useState('Checking')
+  const [balance, setBalance] = useState(1000)
+  const [type, setType] = useState('checking')
+  const [forecast, setForecast] = useState<any>(null)
+
+  const load = async () => {
+    const a = await api<Account[]>("/accounts")
+    setAccounts(a)
+    const f = await api<any>("/forecast", { method:'POST', body: JSON.stringify({days:90}) })
+    setForecast(f)
+  }
+
+  useEffect(() => { load() }, [])
+
+  const series = useMemo(() => {
+    if(!forecast) return []
+    // aggregate total balance across accounts for chart
+    return forecast.series.map((p: any) => {
+      const total = Object.values(p.balances).reduce((s: number, v: any) => s + (v as number), 0)
+      return { date: p.date.slice(5), total }
+    })
+  }, [forecast])
+
+  async function addAccount(){
+    await api("/accounts", { method:'POST', body: JSON.stringify({ name, type, balance }) })
+    setName('')
+    setBalance(0)
+    await load()
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto p-6 space-y-6">
+      <h1 className="text-2xl font-semibold">Personal Finance MVP</h1>
+
+      <div className="grid md:grid-cols-2 gap-6">
+        <div className="bg-white p-4 rounded-xl shadow">
+          <h2 className="font-medium mb-2">Add Account</h2>
+          <div className="flex gap-2 items-end">
+            <div>
+              <label className="text-sm">Name</label>
+              <input value={name} onChange={e=>setName(e.target.value)} className="border rounded p-2 w-40" />
+            </div>
+            <div>
+              <label className="text-sm">Type</label>
+              <select value={type} onChange={e=>setType(e.target.value)} className="border rounded p-2 w-40">
+                <option>checking</option>
+                <option>savings</option>
+                <option>credit_card</option>
+                <option>loan</option>
+                <option>investment</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-sm">Balance</label>
+              <input type="number" value={balance} onChange={e=>setBalance(parseFloat(e.target.value))} className="border rounded p-2 w-32" />
+            </div>
+            <button onClick={addAccount} className="px-3 py-2 bg-black text-white rounded-lg">Save</button>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-xl shadow">
+          <h2 className="font-medium mb-2">Accounts</h2>
+          <ul className="space-y-1">
+            {accounts.map(a => (
+              <li key={a.id} className="flex justify-between text-sm">
+                <span>{a.name} <span className="text-gray-500">({a.type})</span></span>
+                <span>${a.balance.toFixed(2)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <div className="bg-white p-4 rounded-xl shadow">
+        <h2 className="font-medium mb-2">90‑Day Total Balance Forecast</h2>
+        <div className="h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={series}>
+              <XAxis dataKey="date" hide={false} />
+              <YAxis />
+              <Tooltip />
+              <Line type="monotone" dataKey="total" dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  )
+}
+```
+
+---
+
+## Quick Seed (Optional)
+
+Use these HTTP calls in the backend shell to seed some data:
+
+**Create Checking Account**
+
+```bash
+curl -X POST $API/accounts \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Household Checking","type":"checking","balance":1500}'
+```
+
+**Create Income Rule (biweekly, Friday)**
+
+```bash
+curl -X POST $API/income-rules \
+  -H 'Content-Type: application/json' \
+  -d '{"account_id":1,"amount":2200,"frequency":"biweekly","day_spec":"fri"}'
+```
+
+**Create Credit Card Bill (due on 15th)**
+
+```bash
+curl -X POST $API/bills \
+  -H 'Content-Type: application/json' \
+  -d '{"account_id":1,"payee":"Visa","amount":250,"due_day_of_month":15,"apr":24.99}'
+```
+
+**Forecast 90 days**
+
+```bash
+curl -X POST $API/forecast -H 'Content-Type: application/json' -d '{"days":90}' | jq '.series[0], .series[-1]'
+```
+
+**Transfer Recommendations (next 30 days)**
+
+```bash
+curl -X POST $API/transfer-recommendations -H 'Content-Type: application/json' -d '{"days":30}' | jq
+```
+
+---
+
+## Roadmap (Next Upgrades)
+
+* Add **Goals UI** + POST `/goals` in frontend, show progress rings
+* Add **Debt Center**: snowball/avalanche toggle and payoff simulation (front + back)
+* Respect **available_delay_days** and clearance times in the forecast loop
+* Import CSVs, then bank APIs (Plaid) when stable
+* Auth (household login) + per-user data
+* Downloadable reports (CSV/Excel)
